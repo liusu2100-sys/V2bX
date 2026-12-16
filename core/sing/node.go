@@ -17,6 +17,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	F "github.com/sagernet/sing/common/format"
 	"github.com/sagernet/sing/common/json/badoption"
+	log "github.com/sirupsen/logrus"
 )
 
 type HttpNetworkConfig struct {
@@ -207,6 +208,10 @@ func getInboundOptions(tag string, info *panel.NodeInfo, c *conf.Options) (optio
 			}
 		}
 		if info.Type == "vless" {
+			// sing-box 不支持 VLESS 加密（mlkem768x25519plus），只能按不加密运行，需要加密请改用 xray 内核
+			if n.EncryptionEnabled() {
+				log.WithField("tag", tag).Warn("sing core does not support VLESS encryption, the node runs without encryption and clients with encryption enabled can not connect; use the xray core for this node or turn off VLESS encryption in the panel")
+			}
 			in.Type = "vless"
 			in.Options = &option.VLESSInboundOptions{
 				ListenOptions: listen,
