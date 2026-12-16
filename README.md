@@ -84,6 +84,13 @@ GOEXPERIMENT=jsonv2 go build -v -o build_assets/V2bX -tags "sing xray hysteria2 
 - `MachineID` 大于 0 时，改用 `/api/v2/server/*`，请求参数为 `machine_id`、`node_id`、`token`；`NodeID` 必须是绑定在该机器上的节点 ID（不支持节点 code），否则面板返回 `Node not found on this machine`。
 - `NodeType` 仍需正确填写，V2bX 依此解析节点配置。
 
+### Xboard 兼容说明
+
+V2bX 在使用机器令牌，或面板下发的节点配置带有 `protocol` 字段（Xboard 2025-11 起的版本都会下发）时，按 Xboard 的约定处理以下两项：
+
+- **VLESS 加密**：Xboard 节点设置中「VLESS Encryption」的 decryption（`xray vlessenc` 生成的服务端串）会原样交给 xray 内核，格式由 xray-core 校验，错误时节点启动失败并报错。只有 xray 内核支持 VLESS 加密：sing 内核会记录警告并按不加密运行；xray 内核开启 `EnableFallback` 时也无法加密（xray-core 不允许回落与加密同时使用），同样只记录警告。
+- **Hysteria / Hysteria2 带宽**：Xboard 的「上行 / 下行带宽」按客户端视角填写，订阅中的 up 是客户端上传、down 是客户端下载。V2bX 会对调后再交给内核：服务端发送上限取「下行带宽」，服务端接收上限取「上行带宽」，和客户端订阅保持一致。修改版 V2board 按服务端视角下发，不做对调。
+
 ## 免责声明
 
 * 此项目用于本人自用，因此本人不能保证向后兼容性。

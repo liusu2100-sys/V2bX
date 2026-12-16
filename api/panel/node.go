@@ -40,6 +40,8 @@ type NodeInfo struct {
 }
 
 type CommonNode struct {
+	// Protocol 是 Xboard（2025-11 起）在每个节点配置里附带的节点类型，修改版 V2board 不下发，用来识别面板
+	Protocol   string      `json:"protocol"`
 	Host       string      `json:"host"`
 	ServerPort int         `json:"server_port"`
 	ServerName string      `json:"server_name"`
@@ -69,11 +71,23 @@ type VAllssNode struct {
 	NetworkSettingsBack json.RawMessage `json:"networkSettings"`
 	Encryption          string          `json:"encryption"`
 	EncryptionSettings  EncSettings     `json:"encryption_settings"`
+	Decryption          string          `json:"decryption"` // Xboard 下发的 VLESS 服务端完整解密串（xray vlessenc 生成），未开启加密时为 null
 	ServerName          string          `json:"server_name"`
 
 	// vless only
 	Flow          string        `json:"flow"`
 	RealityConfig RealityConfig `json:"-"`
+}
+
+// EncryptionEnabled 判断面板是否为该 VLESS 节点开启了加密：
+// Xboard 下发 decryption，修改版 V2board 下发 encryption，为空或 none 表示未开启
+func (v *VAllssNode) EncryptionEnabled() bool {
+	for _, s := range []string{v.Decryption, v.Encryption} {
+		if s = strings.TrimSpace(s); s != "" && s != "none" {
+			return true
+		}
+	}
+	return false
 }
 
 type TlsSettings struct {
@@ -251,6 +265,7 @@ func (c *Client) GetNodeInfo() (node *NodeInfo, err error) {
 			return nil, fmt.Errorf("decode hysteria params error: %s", err)
 		}
 		cm = &rsp.CommonNode
+		rsp.UpMbps, rsp.DownMbps = c.serverBandwidth(cm, rsp.UpMbps, rsp.DownMbps)
 		node.Hysteria = rsp
 		node.Security = Tls
 	case "hysteria2":
@@ -260,6 +275,7 @@ func (c *Client) GetNodeInfo() (node *NodeInfo, err error) {
 			return nil, fmt.Errorf("decode hysteria2 params error: %s", err)
 		}
 		cm = &rsp.CommonNode
+		rsp.UpMbps, rsp.DownMbps = c.serverBandwidth(cm, rsp.UpMbps, rsp.DownMbps)
 		node.Hysteria2 = rsp
 		node.Security = Tls
 	}
@@ -314,6 +330,24 @@ func (c *Client) GetNodeInfo() (node *NodeInfo, err error) {
 	cm.BaseConfig = nil
 
 	return node, nil
+}
+
+// isXboard 判断对接的面板是否为 Xboard：机器令牌接口（api/v2）只有 Xboard 提供；
+// 走 v1 接口时，Xboard 会在每个节点配置里附带 protocol 字段，修改版 V2board 不会
+func (c *Client) isXboard(cm *CommonNode) bool {
+	return c.MachineID > 0 || cm.Protocol != ""
+}
+
+// serverBandwidth 把面板下发的 Hysteria 带宽换成服务端视角，返回 (UpMbps, DownMbps)：
+// UpMbps 是服务端发送上限（客户端下载），DownMbps 是服务端接收上限（客户端上传），
+// sing-box 与 hysteria2 内核都按这个含义使用。
+// 修改版 V2board 本来就按服务端视角下发；Xboard 的上行/下行按客户端视角填写（订阅里 up 就是客户端上传），
+// 却原样下发为 up_mbps/down_mbps，所以识别为 Xboard 时要对调，否则用户下载会被面板的「上行」限住
+func (c *Client) serverBandwidth(cm *CommonNode, up, down int) (int, int) {
+	if c.isXboard(cm) {
+		return down, up
+	}
+	return up, down
 }
 
 func intervalToTime(i interface{}) time.Duration {

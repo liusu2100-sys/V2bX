@@ -13,6 +13,7 @@ import (
 
 	"github.com/InazumaV/V2bX/api/panel"
 	"github.com/InazumaV/V2bX/conf"
+	log "github.com/sirupsen/logrus"
 	"github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
 	coreConf "github.com/xtls/xray-core/infra/conf"
@@ -151,12 +152,43 @@ func buildInbound(option *conf.Options, nodeInfo *panel.NodeInfo, tag string) (*
 	return in.Build()
 }
 
+// buildVlessDecryption 生成 VLESS 入站的 decryption，格式由 xray-core 校验
+func buildVlessDecryption(v *panel.VAllssNode) (string, error) {
+	// Xboard：面板直接下发完整的服务端串（xray vlessenc 生成），原样使用
+	if d := strings.TrimSpace(v.Decryption); d != "" && d != "none" {
+		return d, nil
+	}
+	// 修改版 V2board：按 encryption 与 encryption_settings 拼接
+	switch v.Encryption {
+	case "", "none":
+		return "none", nil
+	case "mlkem768x25519plus":
+		encSettings := v.EncryptionSettings
+		parts := []string{
+			"mlkem768x25519plus",
+			encSettings.Mode,
+			encSettings.Ticket,
+		}
+		if encSettings.ServerPadding != "" {
+			parts = append(parts, encSettings.ServerPadding)
+		}
+		parts = append(parts, encSettings.PrivateKey)
+		return strings.Join(parts, "."), nil
+	default:
+		return "", fmt.Errorf("vless decryption method %s is not support", v.Encryption)
+	}
+}
+
 func buildV2ray(config *conf.Options, nodeInfo *panel.NodeInfo, inbound *coreConf.InboundDetourConfig) error {
 	v := nodeInfo.VAllss
 	if nodeInfo.Type == "vless" {
 		//Set vless
 		inbound.Protocol = "vless"
 		if config.XrayOptions.EnableFallback {
+			// xray-core 不允许 fallbacks 与 decryption 同时使用，开启回落时节点只能按不加密运行
+			if v.EncryptionEnabled() {
+				log.WithField("node_id", nodeInfo.Id).Warn("VLESS encryption can not be used together with fallback, the node runs without encryption and clients with encryption enabled can not connect; disable EnableFallback or turn off VLESS encryption in the panel")
+			}
 			// Set fallback
 			fallbackConfigs, err := buildVlessFallbacks(config.XrayOptions.FallBackConfigs)
 			if err != nil {
@@ -171,25 +203,9 @@ func buildV2ray(config *conf.Options, nodeInfo *panel.NodeInfo, inbound *coreCon
 			}
 			inbound.Settings = (*json.RawMessage)(&s)
 		} else {
-			var err error
-			decryption := "none"
-			if nodeInfo.VAllss.Encryption != "" {
-				switch nodeInfo.VAllss.Encryption {
-				case "mlkem768x25519plus":
-					encSettings := nodeInfo.VAllss.EncryptionSettings
-					parts := []string{
-						"mlkem768x25519plus",
-						encSettings.Mode,
-						encSettings.Ticket,
-					}
-					if encSettings.ServerPadding != "" {
-						parts = append(parts, encSettings.ServerPadding)
-					}
-					parts = append(parts, encSettings.PrivateKey)
-					decryption = strings.Join(parts, ".")
-				default:
-					return fmt.Errorf("vless decryption method %s is not support", nodeInfo.VAllss.Encryption)
-				}
+			decryption, err := buildVlessDecryption(v)
+			if err != nil {
+				return err
 			}
 			s, err := json.Marshal(&coreConf.VLessInboundConfig{
 				Decryption: decryption,
