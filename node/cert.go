@@ -90,27 +90,24 @@ func generateSelfSslCertificate(domain, certPath, keyPath string) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(certPath, os.O_CREATE|os.O_RDWR, 0644)
-	if err != nil {
-		return err
-	}
-	err = pem.Encode(f, &pem.Block{
+	err = writePemFile(certPath, &pem.Block{
 		Type:  "CERTIFICATE",
 		Bytes: cert,
 	})
 	if err != nil {
 		return err
 	}
-	f, err = os.OpenFile(keyPath, os.O_CREATE|os.O_RDWR, 0644)
-	if err != nil {
-		return err
-	}
-	err = pem.Encode(f, &pem.Block{
+	return writePemFile(keyPath, &pem.Block{
 		Type:  "EC PRIVATE KEY",
 		Bytes: x509.MarshalPKCS1PrivateKey(key),
 	})
-	if err != nil {
+}
+
+// writePemFile 和 lego 保存证书的方式一致：所在目录不存在时先创建，再整体覆盖写入。
+// 配置向导默认把证书放在 /etc/V2bX/cert/，新装的机器上这个目录还不存在。
+func writePemFile(p string, block *pem.Block) error {
+	if err := checkPath(p); err != nil {
 		return err
 	}
-	return nil
+	return os.WriteFile(p, pem.EncodeToMemory(block), 0644)
 }
